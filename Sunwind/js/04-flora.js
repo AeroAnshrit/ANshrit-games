@@ -1,8 +1,8 @@
 // Grass, sunflowers and other ground plants.
 Sunwind.part('__flora',()=>{
 'use strict';
-const {T,world,mesh,rand,max,min,floor,smooth,abs,hash,shore,glade,elevation,road,yard,meadow,uniforms,shade,sceneryTexture,air,gust,noise}=__core;
-const {geometry}=__assets;
+const {T,world,mesh,rand,max,min,floor,smooth,abs,hash,shore,glade,elevation,road,yard,meadow,uniforms,shade,sceneryTexture,air,gust,noise,sunlit,sunGLSL,camera}=__core;
+const {geometry,lod}=__assets;
 const {cover,helio}=__plates;
 const gLoader=src=>sceneryTexture(src,true);
 const planes=[new T.PlaneGeometry(1,1,1,2),geometry('Sunflower'),new T.PlaneGeometry(1,1,1,3),geometry('Tuft')];
@@ -12,6 +12,7 @@ function shader(type){return new T.ShaderMaterial({
  #define TYPE ${type}
  ${gust}
  ${shade}
+ ${sunlit}
  attribute vec4 place;
  attribute vec2 info;
  uniform sampler2D occlusion;
@@ -112,6 +113,16 @@ function shader(type){return new T.ShaderMaterial({
  P+=right*position.x*h*.69*width+vec3(sway.x*u*u,u,sway.y*u*u)*h;
  #endif
  #endif
+ // Real sun shadows, and sunlight glowing through thin leaves and petals.
+ float lit=sunlit(P,away);
+ float back=pow(max(0.,dot(normalize(P-cameraPosition),${sunGLSL})),2.5);
+ float tip=clamp((P.y-place.y)/h,0.,1.);
+ tint*=mix(vec3(.50,.575,.70),vec3(1.04,1.01,.95),lit);
+ #if TYPE == 2
+ tint*=vec3(.97,.885,.80)*(1.+.16*back);
+ #else
+ tint*=1.+vec3(.95,.80,.18)*back*lit*tip;
+ #endif
  gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
  }`,
  fragmentShader:`
@@ -145,7 +156,7 @@ function shader(type){return new T.ShaderMaterial({
  #endif
  c*=p.rgb;
  #if TYPE == 0
- c*=mix(vec3(.59,.72,.83),vec3(1.27,1.17,.96),smoothstep(.0,.54,coord.y));
+ c*=mix(vec3(.56,.62,.60),vec3(1.20,1.14,.88),smoothstep(.0,.54,coord.y));
  #else
  c*=vec3(1.22,1.116,.829)*(.496+.55*smoothstep(.16,.735,coord.y));
  #endif
@@ -201,7 +212,12 @@ class Patch{
   g.boundingSphere=new T.Sphere();
   const m=this.object=mesh(world,g,mats[type],0,0,0,false);
   m.name=band.label;m.visible=false;m.matrixAutoUpdate=false;
-  if(type===1){m.customDepthMaterial=depth;m.castShadow=true}
+  if(type===1){
+   // Full flowers up close, lighter ones a few metres out, simple ones for shadows.
+   m.customDepthMaterial=depth;m.castShadow=true;
+   this.shapes=[template.index,lod('Sunflower','mid')];const low=lod('Sunflower');let kept;
+   m.onBeforeShadow=()=>{kept=g.index;g.index=low};m.onAfterShadow=()=>{g.index=kept}
+  }
   m.renderOrder=type===2?3:type===0?2:1
  }
  add(x,y,s,height,seed,kind){
@@ -312,7 +328,11 @@ class Band{
   let half=this.width*.5;
   for(const tile of this.active.values()){
    let dx=max(0,abs(tile.x-x)-half),ds=max(0,abs(tile.s-s)-half);
-   tile.object.visible=tile.count>0&&dx*dx+ds*ds<=this.limit*this.limit
+   tile.object.visible=tile.count>0&&dx*dx+ds*ds<=this.reach*this.reach;
+   if(tile.shapes){
+    const cx=max(0,abs(tile.x-camera.position.x)-half),cs=max(0,abs(tile.s+camera.position.z)-half);
+    tile.object.geometry.index=tile.shapes[cx*cx+cs*cs<3.2*3.2?0:1]
+   }
   }
  }
 }
@@ -324,10 +344,14 @@ const fields=[
  new Band('Sunflower | horizon',2,2,112,520),
  new Band('Wildflowers and grasses',0,0,18,92)
 ];
+// Light graphics: plants are drawn over a shorter distance.
+const fullReach=fields.map(f=>f.limit);
+function lush(full){fields.forEach((f,i)=>f.reach=full?fullReach[i]:fullReach[i]*[1,.6,1,.75,.6,.6][i])}
+lush(true);
 function flora(x,s){
  for(const field of fields){field.update(x,s);field.cull(x,s)}
 }
 
 
- return {flora}
+ return {flora,lush}
 });

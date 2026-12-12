@@ -2,7 +2,7 @@
 Sunwind.part('__valley',()=>{
 'use strict';
 const {T,cos,sin,floor,sat,max,abs,sqrt,world,camera,mesh,canvas,rand,hash,Batch,shore,pylonX,elevation,path,yard,road,uniforms,air,atmosphere,sceneryTexture,gust,shade}=__core;
-const {geometry,atelier}=__assets;
+const {geometry,atelier,lod,thrift}=__assets;
 const {forest}=__plates;
 
 // The entire 1.04 km view diameter is resident before the first draw. Incoming
@@ -56,14 +56,18 @@ function catenary(){
 }
 const spans=catenary(),cables=coverage(spans.material.clone());
 function batchFor(key,size,remote=false){
- const id=remote?key+' far':key;
+ const id=remote?key+(remote==='low'?' low':' far'):key;
  let b=draws.get(id);
  if(!b||b.instanceMatrix.count<size){
   if(b){world.remove(b);b.dispose()}
   const tree=key==='Oak'||key==='Poplar';
-  b=new T.InstancedMesh(key==='Wires'?spans.geometry:geometry(key),tree?treeMat:key==='Wires'?cables:buildings,Math.max(8,2**Math.ceil(Math.log2(size))));
+  let shape=key==='Wires'?spans.geometry:geometry(key);
+  if(remote==='low'||remote&&tree){
+   const slim=new T.BufferGeometry();slim.attributes=shape.attributes;slim.index=lod(key);slim.boundingSphere=shape.boundingSphere;slim.name=shape.name;shape=slim
+  }
+  b=new T.InstancedMesh(shape,tree?treeMat:key==='Wires'?cables:buildings,Math.max(8,2**Math.ceil(Math.log2(size))));
   if(!tree&&(!remote||key==="Pylon"||key==="Wires"))b.layers.enable(1);b.name=id;b.instanceMatrix.setUsage(T.DynamicDrawUsage);b.count=0;
-  b.castShadow=!remote;b.receiveShadow=!remote;b.frustumCulled=false;world.add(b);
+  b.castShadow=!remote;b.receiveShadow=!remote;b.frustumCulled=false;if(!remote&&lod(key))thrift(b,key);world.add(b);
   draws.set(id,b)
  }
  return b
@@ -84,12 +88,12 @@ function display(x,s,t){
  for(const m of draws.values())m.count=0;
  for(const [key,items] of Object.entries(live.batches)){
   // Distant objects are drawn only once. No submissions to the local shadow map.
-  const local=batchFor(key,items.length),far=batchFor(key,items.length,true);
+  const local=batchFor(key,items.length),far=batchFor(key,items.length,true),low=lod(key)?batchFor(key,items.length,'low'):far;
   for(const item of items){
    const b=item.ball,d=(x-b.center.x)**2+(s+b.center.z)**2;
    const near=d<=(shadowRadius+b.radius)**2;
    if(d>(horizon+b.radius)**2||!near&&!front.intersectsSphere(b))continue;
-   const m=near?local:far;
+   const m=near?local:d>((key==='House'||key==='Barn'?190:80)+b.radius)**2?low:far;
    if(key==='Sails'){
     dummy.position.copy(b.center);dummy.rotation.set(0,0,t*.41+item.phase);
     dummy.scale.setScalar(item.scale);dummy.updateMatrix();
@@ -146,7 +150,7 @@ const leafMat=new T.ShaderMaterial({
  float light=1.02-.19*cloudShade(p.xz,uTime);
  p+=cluster.w*(right*position.x*11.78+vec3(0.,position.y*11.78+5.12,0.));
  p.x+=.232*gust(p.xz)*uv.y*uv.y;
- pigment=vec3(1.32*tone.y,1.24*tone.z,.89*tone.z)*light;
+ pigment=vec3(1.04*tone.y,1.02*tone.z,.72*tone.z)*light;
  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
  }`,
  fragmentShader:`

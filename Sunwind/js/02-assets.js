@@ -1,13 +1,29 @@
 // Unpacks the 3D models and builds the materials they use.
 Sunwind.part('__assets',async()=>{
 'use strict';
-const {T,mesh,world,clock,uniforms,shade,canvas,rand}=__core;
+const {T,mesh,world,clock,uniforms,shade,canvas,rand,photoSky,sunGLSL}=__core;
 const {catalog,package64}=__vault;
 // Decompress evaluated Blender meshes locally; nothing is fetched from a server.
 const compressed=atob(package64);
 const bytes=new Uint8Array(compressed.length);
 for(let i=0;i<bytes.length;i++)bytes[i]=compressed.charCodeAt(i);
 const pack=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+// Low-detail triangle lists that share the vertices of the full models.
+const unzip=async text=>new Response(new Blob([Uint8Array.from(atob(text),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const lodPack=await unzip(__lods.data),lodCache={};
+function lod(name,label='low'){
+ const key=name+label,entry=__lods.dir[name]?.[label];if(!entry)return null;
+ const [bytes,count,offset]=entry;
+ return lodCache[key]??=new T.BufferAttribute(new (bytes===2?Uint16Array:Uint32Array)(lodPack,offset,count),1)
+}
+// Draw the shadow of an object from its low-detail model. When far(camera) is
+// true, the object itself uses the low-detail model as well.
+function thrift(o,name,far){
+ const g=o.geometry,full=g.index,low=lod(name);
+ o.onBeforeShadow=()=>{o.userData.kept=g.index;g.index=low};o.onAfterShadow=()=>{g.index=o.userData.kept};
+ if(far){o.onBeforeRender=(r,s,view)=>{g.index=far(view)?low:full};o.onAfterRender=()=>{g.index=full}}
+ return o
+}
 const cache={};
 const srgb=Array.from({length:256},(_,x)=>x>10?((x/255+.055)/1.055)**2.4:x/3294.6);
 function geometry(name){
@@ -89,7 +105,7 @@ function atelier(kind='normal'){
     vWorld=(modelMatrix*vec4(transformed,1.)).xyz;
    #endif
   `);
-  s.fragmentShader=`uniform sampler2D uPatina;varying vec3 vFinish,vSpace,vWorld; uniform float uTime; ${distant?'varying float anchorDistance;':''} ${shade}\n`+s.fragmentShader
+  s.fragmentShader=`uniform sampler2D uPatina;varying vec3 vFinish,vSpace,vWorld; uniform float uTime; ${distant?'varying float anchorDistance;':''} ${shade} uniform sampler2D skyTex;${photoSky}\n`+s.fragmentShader
   .replace('#include <roughnessmap_fragment>',`
    vec2 q=vec2(vSpace.x+vSpace.z*.69,vSpace.y-vSpace.z*.716);
    vec3 grit=texture2D(uPatina,q*(.06+vFinish.z*1.55)).rgb-.5;
@@ -111,9 +127,13 @@ function atelier(kind='normal'){
    vec3 R=reflect(-view,wc);
    float rim=pow(clamp(1.-abs(dot(wc,view)),0.,1.),3.);
    float edge=clamp(dot(wc,normalize(vec3(-.78,.47,-.61)))*.75+.31,0.,1.);
-   vec3 env=mix(vec3(.172,.12,.043),vec3(.51,.794,.98),smoothstep(-.11,.13,R.y));
-   env+=vec3(.82,.764,.63)*exp(-abs(R.y-.18)*10.);
-   env+=vec3(1.,.76,.48)*2.1*pow(max(0.,dot(R,normalize(vec3(-.7,.54,-.36)))),17.);
+   vec3 env=vec3(0.);
+   if(metalnessFactor>.05){
+    // Metal parts mirror the real sky photo above and the dirt road below.
+    vec3 above=pow(skyPhoto(skyTex,R,1.+roughnessFactor*6.),vec3(2.2))*1.35;
+    env=mix(vec3(.155,.112,.063),above,smoothstep(-.09,.07,R.y));
+    env+=vec3(1.,.86,.66)*5.*pow(max(0.,dot(R,${sunGLSL})),mix(190.,14.,roughnessFactor));
+   }
    outgoingLight+=env*(.49*diffuseColor.rgb+.036)*metalnessFactor;
    outgoingLight+=rim*edge*vec3(.225,.132,.065)*(.36+.59*roughnessFactor);
    ${kind==='garment'?`
@@ -123,7 +143,7 @@ function atelier(kind='normal'){
    `:''}
    outgoingLight*=.88+.21*smoothstep(-.6,.74,wc.y);
    ${kind==='trees'?`
-    outgoingLight*=vec3(1.14,1.31,.97)*(.74+.54*smoothstep(2.,10.,vSpace.y));
+    outgoingLight*=vec3(1.04,1.12,.78)*(.74+.54*smoothstep(2.,10.,vSpace.y));
     outgoingLight+=vec3(.067,.065,.004)*smoothstep(4.,11.,vSpace.y);
    `:''}
    ${distant?`
@@ -140,7 +160,7 @@ function atelier(kind='normal'){
    float fade=smoothstep(394.,519.,anchorDistance);
    if(fade>0.&&fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))<fade)discard;
    float amt=.043+.23*smoothstep(28.,245.,dist)+.63*smoothstep(231.,507.,dist);
-   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.687,.797,.864),amt);
+   gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.735,.795,.835),amt);
   `:'#include <fog_fragment>')
  };
  return m
@@ -150,5 +170,5 @@ function prop(parent,name,x=0,y=0,z=0,m=enamel,shadows=true){
  const o=mesh(parent,geometry(name),m,x,y,z,shadows);o.name=name;return o
 }
 
- return {geometry,prop,atelier,enamel}
+ return {geometry,prop,atelier,enamel,lod,thrift}
 });

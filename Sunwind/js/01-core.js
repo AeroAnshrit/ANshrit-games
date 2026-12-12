@@ -14,7 +14,9 @@ const wrap=t=>Math.atan2(sin(t),cos(t));
 const tint=(c,k)=>new T.Color(c).multiplyScalar(k);
 const world=new T.Scene(),camera=new T.PerspectiveCamera(59,1,.05,900);
 const clock={value:0},eye={value:V()},focus={value:V()},sunlight={value:1};
-const uniforms={uTime:clock,uFocus:focus,uLight:sunlight,occlusion:{value:null},mapOrigin:{value:new T.Vector2()}};
+const uniforms={uTime:clock,uFocus:focus,uLight:sunlight,occlusion:{value:null},mapOrigin:{value:new T.Vector2()},
+ // Live sun shadow map, shared with the grass and flowers.
+ sunMap:{value:null},sunMatrix:{value:new T.Matrix4()},sunReady:{value:0}};
 function group(parent=world,x=0,y=0,z=0){let o=new T.Group();parent.add(o);o.position.set(x,y,z);return o}
 // Decode every sky and foliage atlas before revealing the first frame.
 const sceneryLoads=[];
@@ -199,7 +201,7 @@ const atmosphere=`
 vec3 haze(vec3 col,float d){
  float farHaze=1.-exp(-pow(max(d-5.,0.)*.00321,1.66));
  farHaze=mix(farHaze,.974,smoothstep(407.,519.,d));
- vec3 mist=mix(vec3(.426,.637,.716),vec3(.639,.76,.813),smoothstep(153.,488.,d));
+ vec3 mist=mix(vec3(.545,.655,.725),vec3(.735,.795,.835),smoothstep(153.,488.,d));
  return mix(col,mist,farHaze);
 }
 `;
@@ -213,5 +215,33 @@ float gust(vec2 p){
 `;
 const shade=`float cloudShade(vec2 p,float t){return smoothstep(-.35,1.22,sin(p.x*.115+p.y*.043-t*.095)+sin(p.y*.19-p.x*.036+t*.17)*.6+sin(p.x*.21-p.y*.15)*.35);}`;
 
- return {T,mesh,world,clock,uniforms,shade,canvas,rand,V,camera,hash,noise,TAU,PI,cos,sin,abs,max,min,sat,smooth,floor,road,path,tangent,elevation,meadow,air,sceneryTexture,yard,gust,group,Batch,pick,tint,focus,sqrt,atmosphere,clamp,wrap,damping,branch,hoop,ball,box,sceneryLoads,shore,pylonX,basins,channel,glade,waterline}
+// Direction of the sun in the sky. Keep in step with the sky photo.
+const sunGLSL='normalize(vec3(-.807,.9,-1.))';
+// Look up the sky photograph in a direction. lod 0 = sharp, higher = blurrier.
+const photoSky=`
+vec3 skyPhoto(sampler2D photo,vec3 d,float lod){
+ float e=asin(clamp(d.y,-1.,1.))*57.29578;
+ return textureLod(photo,vec2(.5+atan(d.x,-d.z)/6.2831853,pow(clamp((e+4.)/94.,.052,.999),.8)),lod).rgb;
+}
+`;
+// 1 = in sunlight, 0 = in shadow. Uses the same shadow map as the ground.
+const sunlit=`
+#include <packing>
+uniform sampler2D sunMap;uniform mat4 sunMatrix;uniform float sunReady;
+float sunlit(vec3 w,float away){
+ if(sunReady<.5||away>29.)return 1.;
+ vec3 q=(sunMatrix*vec4(w,1.)).xyz;
+ float lit=.5*(step(q.z-.0011,unpackRGBAToDepth(texture2D(sunMap,q.xy)))+step(q.z-.0011,unpackRGBAToDepth(texture2D(sunMap,q.xy+vec2(.0011,.0007)))));
+ return mix(lit,1.,smoothstep(22.,29.,away));
+}
+`;
+const photo=(name,repeat=true)=>{
+ const t=sceneryTexture(__photos[name]);
+ if(repeat){t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=8}
+ return t
+};
+const skyTexture=photo('sky');skyTexture.wrapT=T.ClampToEdgeWrapping;skyTexture.anisotropy=1;
+uniforms.skyTex={value:skyTexture};
+
+ return {sunGLSL,photoSky,sunlit,photo,skyTexture,T,mesh,world,clock,uniforms,shade,canvas,rand,V,camera,hash,noise,TAU,PI,cos,sin,abs,max,min,sat,smooth,floor,road,path,tangent,elevation,meadow,air,sceneryTexture,yard,gust,group,Batch,pick,tint,focus,sqrt,atmosphere,clamp,wrap,damping,branch,hoop,ball,box,sceneryLoads,shore,pylonX,basins,channel,glade,waterline}
 });

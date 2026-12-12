@@ -1,9 +1,8 @@
 // Lakes: water surface, reflections and reeds.
 Sunwind.part('__lakes',()=>{
 'use strict';
-const {T,world,camera,clock,V,waterline,shore,channel,basins,rand,mesh,Batch,sin,cos,floor,min,max,smooth,PI,TAU,noise,elevation,atmosphere}=__core;
-const {clouds}=__land;
-const rt=new T.WebGLRenderTarget(544,306,{depthBuffer:true}),mirror=camera.clone(),projector=new T.Matrix4(),plane=new T.Plane();
+const {T,world,camera,clock,V,waterline,shore,channel,basins,rand,mesh,Batch,sin,cos,floor,min,max,smooth,PI,TAU,noise,elevation,atmosphere,skyTexture,photoSky,sunGLSL}=__core;
+const rt=new T.WebGLRenderTarget(768,432,{depthBuffer:true}),mirror=camera.clone(),projector=new T.Matrix4(),plane=new T.Plane();
 mirror.layers.set(1);
 const reflected={value:-999},intensity={value:0};
 const ripples=Array.from({length:5},()=>new T.Vector2(-10000,-10000));
@@ -20,7 +19,7 @@ for(let y=0;y<256;y++)for(let x=0;x<256;x++){
 const swell=new T.DataTexture(data,256,256);swell.wrapS=swell.wrapT=T.RepeatWrapping;
 swell.generateMipmaps=true;swell.magFilter=T.LinearFilter;swell.minFilter=T.LinearMipmapLinearFilter;swell.needsUpdate=true;
 const glaze=new T.ShaderMaterial({
- uniforms:{surface:{value:rt.texture},billows:{value:clouds},swell:{value:swell},projector:{value:projector},t:clock,reflected,intensity,swans:{value:ripples}},
+ uniforms:{surface:{value:rt.texture},billows:{value:skyTexture},swell:{value:swell},projector:{value:projector},t:clock,reflected,intensity,swans:{value:ripples}},
  side:T.DoubleSide,
  vertexShader:`
  attribute float depthBank;
@@ -34,7 +33,7 @@ const glaze=new T.ShaderMaterial({
   v.y+=smoothstep(.05,1.6,bank)*(.013*sin(wp.z*2.+t*1.9+wp.x)+.021*sin(wp.x*1.8+wp.z*.44-t*1.13));
   gl_Position=projectionMatrix*viewMatrix*vec4(v,1.);
  }`,
- fragmentShader:atmosphere+`
+ fragmentShader:atmosphere+photoSky+`
  uniform float t,reflected,intensity;uniform sampler2D surface,billows,swell;
  uniform vec2 swans[5];varying float bank;varying vec3 wp;varying vec4 scout;
  void main(){
@@ -56,31 +55,28 @@ const glaze=new T.ShaderMaterial({
     n+=.07*cos(phase)*r*d/max(k,.02);
   }
   vec3 N=normalize(vec3(n.x,1.,n.y)),R=reflect(-v,N);
-  float fresnel=pow(1.-max(0.,dot(v,N)),4.);
-  float angle=atan(R.x,-R.z);
-  vec4 clouds=texture2D(billows,vec2(.5+(angle-t*.00097)/6.283185,.107+asin(clamp(R.y,-.1,.78))*1.09135));
-  vec3 sky=mix(vec3(.77,.916,.954),vec3(.173,.571,.831),smoothstep(.0,.54,R.y));
-  sky=mix(sky,clouds.rgb*.91+.12,clouds.a*(1.-smoothstep(.67,.81,R.y)));
+  float fresnel=.02+.98*pow(1.-max(0.,dot(v,N)),5.);
+  vec3 sky=skyPhoto(billows,vec3(R.x,max(R.y,.012),R.z),2.+3.*smoothstep(20.,140.,range))*.96;
   vec2 uv=scout.xy/max(scout.w,.0001)*.5+.5;
   float mask=smoothstep(.0,.08,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
   float blend=mask*intensity*(1.-step(.01,abs(wp.y-reflected)));
   vec3 mirror=texture2D(surface,clamp(uv+vec2(n.x,-n.y)*vec2(.122,.206),.003,.997)).rgb;
   sky=mix(sky,mirror,blend*.94);
-  vec3 deep=mix(vec3(.028,.374,.489),vec3(.029,.706,.739),c.a*.83+.17*a.r);
+  vec3 deep=mix(vec3(.035,.165,.205),vec3(.07,.315,.335),c.a*.83+.17*a.r);
   float clear=1.-smoothstep(.12,4.9,edge*(.76+.38*c.g));
   vec2 cell=(texture2D(swell,p*.093+n*.125).ga-.5);
   float caustic=pow(max(0.,1.-abs(cell.x+cell.y)*6.),3.);
-  vec3 bottom=mix(vec3(.089,.79,.789),vec3(.786,.819,.59),exp(-max(0.,edge)*2.2));
+  vec3 bottom=mix(vec3(.13,.40,.385),vec3(.58,.53,.38),exp(-max(0.,edge)*2.2));
   bottom+=.115*caustic+.073*(a.a-.5);
   vec3 water=mix(deep,bottom,clear);
-  vec3 color=mix(water,sky,clamp(.18+.56*fresnel+.19*(1.-v.y)-clear*.145,.08,.81));
-  vec3 key=normalize(vec3(-.807,.627,-1.));
+  vec3 color=mix(water,sky,clamp(.05+.98*fresnel+.10*(1.-v.y)*(1.-clear),.03,.93));
+  vec3 key=${sunGLSL};
   float sun=max(0.,dot(key,R));
   float glint=pow(sun,154.)*.72+pow(sun,975.)*2.9;
   float scatter=pow(max(0.,dot(normalize(vec3(n.x*2.6,1.,n.y*3.1)),normalize(v+key))),132.);
-  float spark=smoothstep(.692,.877,.63*a.b+.37*b.g)*smoothstep(.35,.83,c.r)*.67;
+  float spark=smoothstep(.692,.877,.63*a.b+.37*b.g)*smoothstep(.35,.83,c.r)*.16;
   color+=vec3(1.,.95,.704)*(glint+scatter*.44+spark);
-  float foam=(1.-smoothstep(.008,.13,abs(edge-.085-.042*sin(t*1.9+p.x))))*(.18+.59*a.g);
+  float foam=(1.-smoothstep(.008,.13,abs(edge-.085-.042*sin(t*1.9+p.x))))*(.10+.34*a.g);
   color=mix(color,vec3(.936,1.,.96),clamp(foam+wake*.54,0.,.9));
   gl_FragColor=vec4(haze(color,range),1.);
  }`

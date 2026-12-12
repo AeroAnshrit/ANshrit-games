@@ -92,10 +92,22 @@ function pipeline(renderer){
  }`);
  const grade=shader({glow:{value:glow.texture},veil:{value:veil.texture},contact:{value:contact.texture},enabled},`
  uniform sampler2D glow,veil,contact;uniform float enabled;
+ // FXAA: smooths leaf, petal and wire edges that multisampling cannot reach.
+ vec3 smoothEdges(vec3 m){
+  float nw=luma(texture2D(source,p+pixel*vec2(-1.,-1.)).rgb),ne=luma(texture2D(source,p+pixel*vec2(1.,-1.)).rgb);
+  float sw=luma(texture2D(source,p+pixel*vec2(-1.,1.)).rgb),se=luma(texture2D(source,p+pixel*vec2(1.,1.)).rgb),c=luma(m);
+  float lo=min(c,min(min(nw,ne),min(sw,se))),hi=max(c,max(max(nw,ne),max(sw,se)));
+  if(hi-lo<max(.045,hi*.11))return m;
+  vec2 dir=vec2(-((nw+ne)-(sw+se)),(nw+sw)-(ne+se));
+  dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+max((nw+ne+sw+se)*.03125,.0078)),-6.,6.)*pixel;
+  vec3 A=.5*(texture2D(source,p-dir*.16667).rgb+texture2D(source,p+dir*.16667).rgb);
+  vec3 B=A*.5+.25*(texture2D(source,p-dir*.5).rgb+texture2D(source,p+dir*.5).rgb);
+  float b=luma(B);return b<lo||b>hi?A:B;
+ }
  void main(){
   vec2 s=p-.5;
   float dist=zAt(p);
-  vec3 C=texture2D(source,p).rgb;
+  vec3 C=smoothEdges(texture2D(source,p).rgb);
   if(enabled>.5&&dist<84.){
    float z=log2(1.+dist)/7.;float ao=.12,weight=.12;
    for(int i=0;i<5;i++){
@@ -124,23 +136,19 @@ function pipeline(renderer){
   vec3 flare=vec3(1.,.71,.296)*sun.z*(.147*exp(-3.29*d)+.046*exp(-1.2*d));
   C+=vec3(1.,.754,.397)*ray*.137+flare*.83;
   C+=(g.rgb*.131+v.rgb*.11)*vec3(1.03,.931,.734)*(1.06-C*.69);
-  // Split-tone shadows, warm highlights, and softly rolled-off paper white.
+  // Natural photographic finish: gentle contrast, neutral shadows, warm highlights.
   float y=luma(C);
-  vec3 cool=vec3(-.002,.019,.047)*(1.-smoothstep(.09,.52,y));
-  C=(C-.413)*1.07+.412+cool;
-  C=mix(vec3(luma(C)),C,.876);
-  // Preserve deep red and take the edge off neon highlights.
-  float foliage=smoothstep(.01,.24,C.g-C.b)*smoothstep(-.12,.17,C.g-C.r);
-  C=mix(C,C*vec3(1.022,.922,.957)+vec3(.007,.006,.03),foliage);
-  C=mix(C,vec3(.87,.846,.789)+.13*C,smoothstep(.81,1.3,y)*.091);
-  C+=vec3(.028,.009,-.017)*smoothstep(.52,1.,y);
+  C=mix(C,C*C*(3.-2.*C),.20*step(y,1.));
+  C+=vec3(-.002,.003,.010)*(1.-smoothstep(.04,.40,y));
+  C=max(mix(vec3(luma(C)),C,.965),0.);
+  C+=vec3(.018,.008,-.010)*smoothstep(.52,1.,y);
   C=C-max(C-.865,0.)+max(C-.865,0.)/(1.+3.91*max(C-.865,0.));
   C*=1.-.126*pow(max(0.,2.13*dot(s,s)),1.74);
   float grain=fract(52.982*fract(dot(gl_FragCoord.xy+floor(uTime*23.)*.76,vec2(.06711,.005837))));
   C+=(grain-.5)*(.008+.007*boost);
   gl_FragColor=vec4(C,1.);
  }`);
- const proj=V(),direction=V(-.807,.627,-1.).normalize(),axis=V();
+ const proj=V(),direction=V(-.807,.9,-1.).normalize(),axis=V();
  function pass(material,target){
   surface.material=material;renderer.setRenderTarget(target);renderer.render(screen,orth)
  }
@@ -153,7 +161,7 @@ function pipeline(renderer){
   focus.value=distance;boost.value=intensity;
   renderer.setRenderTarget(film);renderer.render(world,camera);
   camera.getWorldDirection(axis);
-  let k=max(0,min(1,axis.dot(direction)*3.72-1.637));
+  let k=max(0,min(1,axis.dot(direction)*3.4-1.5));
   if(k>.0){
    proj.copy(camera.position).addScaledVector(direction,150).project(camera);
    sun.value.set(.5+.5*proj.x,.5+.5*proj.y,k)

@@ -2,7 +2,7 @@
 Sunwind.part('__rider',()=>{
 'use strict';
 const {T,V,group,mesh,canvas,PI,TAU,cos,sin,abs,max,sqrt,sat,rand}=__core;
-const {prop,geometry,atelier}=__assets;
+const {prop,geometry,atelier,thrift}=__assets;
 const {rigdata,catalog}=__vault;
 const bike=group();
 const frame=prop(bike,'Tourer'),fork=group(bike,0,0,-.562),steering=prop(fork,'Steering');
@@ -23,7 +23,7 @@ for(const name of Object.keys(catalog)){
  if(!catalog[name][5])continue;
  const skin=new T.SkinnedMesh(geometry(name),fabric);
  skin.name=name;skin.frustumCulled=false;skin.castShadow=skin.receiveShadow=true;
- bike.add(skin);skin.bind(skeleton,new T.Matrix4());if(name==='Portrait')face=skin
+ bike.add(skin);skin.bind(skeleton,new T.Matrix4());if(name==='Portrait'){face=skin;thrift(skin,name)}
 }
 function point(n){
  const p=parents[n];

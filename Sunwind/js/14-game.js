@@ -1,11 +1,11 @@
 // Main game: cameras, keyboard/mouse/touch controls, menus and the game loop.
 Sunwind.part('__game',()=>{
 'use strict';
-const {T,V,world,camera,clock,focus,sceneryLoads,wrap,PI,TAU,min,max,abs,sat,clamp,damping,cos,sin,elevation,path}=__core;
+const {T,V,world,camera,clock,focus,sceneryLoads,wrap,PI,TAU,min,max,abs,sat,clamp,damping,cos,sin,elevation,path,uniforms}=__core;
 const {land,sun}=__land;
 const {valley,repel}=__valley;
 const {citadel}=__citadel;
-const {flora}=__flora;
+const {flora,lush}=__flora;
 const {bike,animateRider}=__rider;
 const {rider:r,drive,snapshot,sample,restart,keys,returnToPath,cruise}=__ride;
 const {resetCharms,wind,audio,bell,isMuted,sound,score}=__wind;
@@ -19,7 +19,8 @@ try{
 }catch(e){$('loading').textContent='Sunwind needs WebGL 2. Enable graphics acceleration in your browser and reload.';throw e}
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
 renderer.setClearColor(0x78bcdc);
-let preset=matchMedia('(pointer: fine)').matches?1:0,density=1,quality=1,frame=0,elapsed=0,previous=0,accumulator=0,paused=false,mode=0,drag=null,orbit=0,pitch=0,zoom=1,camYaw=r.yaw,grade=0,height=0,lastDrag=-100,pose=0,exposure=0,tab='menu',finished=false;
+// Graphics: 0 = Auto (adapts to the computer), 1 = Ultra, 2 = Light. Press Q to switch.
+let preset=0,density=1,quality=1,frame=0,elapsed=0,previous=0,accumulator=0,paused=false,mode=0,drag=null,orbit=0,pitch=0,zoom=1,camYaw=r.yaw,grade=0,height=0,lastDrag=-100,pose=0,exposure=0,tab='menu',finished=false;
 const film=pipeline(renderer);if(preset===0)film.sampleMode(0);let focusRange=5,cinematic=false,take=0;
 let width=0,heightPx=0;
 function resize(){
@@ -34,7 +35,7 @@ resize();addEventListener('resize',()=>{resize();if(paused)film.develop(focusRan
 function fidelity(){
  preset=(preset+1)%3;
  $('setting').textContent=['Auto','Ultra','Light'][preset];
- film.sampleMode(preset);quality=1;resize();
+ film.sampleMode(preset);lush(preset!==2);quality=1;resize();
  if(paused)film.develop(focusRange,cinematic?1:mode===3?1.38:0);
  else notify(['Adaptive resolution','Ultra resolution','Light rendering'][preset])
 }
@@ -237,14 +238,17 @@ function view(dt,t,r=simulation){
  camera.lookAt(r.x,height+aim,-r.s);camera.rotateZ(.013*r.lean);
  camera.fov=58.6+sp*3.2+(portrait?8:0)+wide*2-side*11;camera.updateProjectionMatrix();
 }
+let shadowTick=0;
 function draw(dt,r=simulation){
  const t=clock.value;
  focus.value.set(r.x,r.y,-r.s);
+ // Light graphics refresh the shadows every second frame.
+ renderer.shadowMap.autoUpdate=preset!==2||++shadowTick%2===0;
  view(dt,t,r);land(r.x,r.y,r.s,r.yaw);valley(r.x,r.s,t);citadel(r.x,r.s,t);flora(r.x,r.s);
  bike.position.set(r.x,r.y,-r.s);bike.rotation.set(r.grade,-r.yaw,r.lean,'YXZ');
  animateRider(t,r.v,r.odo,r.phase,r.steer,r.lean);
  wind(t,()=>{bell(true);notify('Sunflower '+simulation.chimes+'  ·  Tailwind!')},r);sound(false);score(cinematic);
- bestiary(r.x,r.s,t);lakes.render(renderer,r.x,r.s,preset);
+ bestiary(r.x,r.s,t);__trailNPCs(r.x,r.s,t,dt);lakes.render(renderer,r.x,r.s,preset);
  hud(t);
  film.develop(focusRange,cinematic?(focusRange<2.24?1.57:focusRange<4.1?.75:.24):mode===3?1.62:0)
 }
@@ -256,6 +260,7 @@ function loop(now){
  accumulator+=dt;
  while(accumulator>=.01){snapshot();drive(.01,repel);accumulator-=.01}
  draw(dt,sample(accumulator*100));
+ if(sun.shadow.map&&!uniforms.sunReady.value){uniforms.sunMap.value=sun.shadow.map.texture;uniforms.sunReady.value=1}
  if(!finished){
  finished=true;style.add('active');
  setTimeout(()=>$('intro').hidden=true,650);
@@ -264,7 +269,7 @@ function loop(now){
  if(elapsed>3){
  let fps=frame/elapsed,change=fps<30?-.125:fps>56?.0625:0;
  if(!preset&&now>5000&&change&&frame>6){
- let q=clamp(quality+change,.6875,1);
+ let q=clamp(quality+change,.5625,1);
  if(q!==quality){quality=q;resize()}
  }
  frame=elapsed=0
@@ -277,5 +282,5 @@ Promise.all(sceneryLoads).then(()=>{
  console.error(e);$('loading').textContent='The landscape could not load. Reload the file in Chrome or Edge.'
 })
 
- return {}
+ return {renderer,film}
 });

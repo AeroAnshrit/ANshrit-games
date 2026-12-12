@@ -1,50 +1,38 @@
 // Sun, sky, clouds, mountains, ground and road surface.
 Sunwind.part('__land',()=>{
 'use strict';
-const {T,V,world,clock,camera,uniforms,mesh,rand,hash,noise,TAU,PI,cos,sin,abs,max,min,sat,smooth,floor,road,path,tangent,elevation,meadow,air,sceneryTexture,shade}=__core;
-const sun=new T.DirectionalLight(0xffe2bf,3.31);
-const fill=new T.HemisphereLight(0xe2eeff,0xc9af9c,1.67);
+const {T,V,world,clock,camera,uniforms,mesh,rand,hash,noise,TAU,PI,cos,sin,abs,max,min,sat,smooth,floor,road,path,tangent,elevation,meadow,air,shade,photo,skyTexture,photoSky,sunGLSL}=__core;
+const sun=new T.DirectionalLight(0xffe9cf,3.5);
+const fill=new T.HemisphereLight(0xd6e6ff,0xb7a286,1.5);
 world.add(sun,sun.target,fill);sun.layers.enable(1);fill.layers.enable(1);
-sun.castShadow=true;
+sun.castShadow=true;uniforms.sunMatrix.value=sun.shadow.matrix;
 Object.assign(sun.shadow.camera,{left:-29,right:29,top:29,bottom:-29,near:1,far:132});
 sun.shadow.camera.updateProjectionMatrix();
 const shadowSize=typeof matchMedia==='undefined'||matchMedia('(pointer: fine)').matches?3072:1536;
 sun.shadow.mapSize.set(shadowSize,shadowSize);
 sun.shadow.bias=-.000102;sun.shadow.normalBias=.006;sun.shadow.radius=2;
-world.fog=new T.FogExp2(0xabc9da,.0033);
-const clouds=sceneryTexture(__plates.sky);
-clouds.wrapS=T.RepeatWrapping;clouds.anisotropy=4;
+world.fog=new T.FogExp2(0xbccad4,.0033);
 const sky=new T.Mesh(new T.SphereGeometry(650,52,32),new T.ShaderMaterial({
- uniforms:{...uniforms,clouds:{value:clouds}},side:T.BackSide,depthWrite:false,
+ uniforms,side:T.BackSide,depthWrite:false,
  vertexShader:`
  varying vec3 ray;
- void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+ void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w;}
  `,fragmentShader:`
- varying vec3 ray;uniform float uTime;uniform sampler2D clouds;
+ varying vec3 ray;uniform float uTime;uniform sampler2D skyTex;
+ ${photoSky}
  void main(){
  vec3 d=normalize(ray);
- float y=asin(d.y), a=atan(d.x,-d.z);
- float light=clamp(dot(d,normalize(vec3(-.807,.627,-1.))),0.,1.);
- vec3 c=mix(vec3(.989,.895,.744),vec3(.235,.698,.973),smoothstep(-.106,.343,y));
- c=mix(c,vec3(.096,.463,.831),smoothstep(.197,.88,y));
- c+=vec3(.241,.156,.086)*pow(light,5.)+.187*pow(light,33.);
- vec2 st=vec2(.5+(a-uTime*.00097)/6.2831853,.107+y*1.09135);
- st.x+=sin(8.*y+uTime*.022)*.0026;
- vec4 cl=texture2D(clouds,st);
- float w=smoothstep(-.08,.07,y)*(1.-smoothstep(.73,.811,y));
- vec4 mist=texture2D(clouds,vec2(st.x*2.+.38+uTime*.002,.12+y*3.7));
- c=mix(c,vec3(.94,.958,.976),mist.a*(1.-smoothstep(.16,.27,y))*.48);
- c=mix(c,cl.rgb*vec3(.944,.919,.873)+vec3(.096,.134,.17)+vec3(.125,.075,.015)*pow(light,9.),cl.a*w);
- c+=vec3(.9,.74,.35)*(.34*pow(light,53.)+.72*pow(light,523.))+vec3(1.,.977,.901)*smoothstep(.99968,.99991,light);
- vec2 high=vec2(st.x*3.8+uTime*.0011,fract(.3+y*.64+.095*sin(a*3.)));
- vec4 cirrus=texture2D(clouds,high);
- c=mix(c,vec3(.959,.991,1.),.16*cirrus.a*smoothstep(.22,.56,y)*(1.-smoothstep(.96,1.4,y)));
- float edge=cl.a*(1.-cl.a)*w;
- c+=vec3(1.,.906,.74)*edge*(.17+.41*pow(light,3.));
+ // The clouds sway very slowly around the fixed sun.
+ float a=.037*sin(uTime*.012);
+ vec3 c=skyPhoto(skyTex,vec3(d.x*cos(a)-d.z*sin(a),d.y,d.x*sin(a)+d.z*cos(a)),0.);
+ float light=max(0.,dot(d,${sunGLSL}));
+ c+=vec3(1.,.88,.66)*(.07*pow(light,12.)+.22*pow(light,90.)+.5*pow(light,900.))+vec3(1.,.97,.9)*smoothstep(.99965,.9999,light);
+ c=mix(c,vec3(.735,.795,.835),1.-smoothstep(-.02,.075,d.y));
  gl_FragColor=vec4(c,1.);
  }`
 }));
-sky.layers.enable(1);sky.renderOrder=-30;sky.frustumCulled=false;world.add(sky);
+sky.layers.enable(1);sky.renderOrder=20; // after everything solid, so covered sky costs nothing
+sky.frustumCulled=false;world.add(sky);
 // One seamless source of scalar detail. Each octave wraps, including its derivatives.
 function tile(data,n,anisotropy){
  const m=new T.DataTexture(data,n,n,T.RGBAFormat);
@@ -72,6 +60,8 @@ function strata(){
  return tile(pixels,n,2)
 }
 const grain=strata();
+const rockPhoto=photo('rock'),rockNormal=photo('rockNormal');
+const roadPhoto=photo('road'),roadNormal=photo('roadNormal'),sandPhoto=photo('sand'),grassPhoto=photo('grass');
 // Three nested watershed belts. Their folded spurs share a summit line with the cirques beneath them.
 function ridge(radius,relief,seed,layer){
  const g=new T.BufferGeometry(),p=[],c=[],snow=[],ix=[],N=1536,L=14;
@@ -101,7 +91,7 @@ function ridge(radius,relief,seed,layer){
   }
   rows.push(row)
  }
- const key=V(-.83,.634,-1).normalize();
+ const key=V(-.807,.9,-1).normalize();
  for(let i=0;i<=N;i++)for(let j=0;j<=L;j++){
   let {point:v,h,flute}=rows[i][j];
   p.push(v.x,v.y,v.z);
@@ -121,9 +111,9 @@ function ridge(radius,relief,seed,layer){
  g.setAttribute('ice',new T.Float32BufferAttribute(snow,4));
  const m=new T.MeshBasicMaterial({vertexColors:true,fog:false,side:T.DoubleSide});
  m.onBeforeCompile=s=>{
-  s.uniforms.stone={value:grain};
+  Object.assign(s.uniforms,{stone:{value:grain},rock:{value:rockPhoto},rockN:{value:rockNormal}});
   s.vertexShader='attribute vec4 ice;varying vec4 rime;varying vec3 ridgeP;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n ridgeP=position;rime=ice;');
-  s.fragmentShader='uniform sampler2D stone;varying vec4 rime;varying vec3 ridgeP;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+  s.fragmentShader='uniform sampler2D stone,rock,rockN;varying vec4 rime;varying vec3 ridgeP;\n'+s.fragmentShader.replace('#include <color_fragment>',`
     #include <color_fragment>
     vec2 coord=vec2(atan(ridgeP.z,ridgeP.x)*2.54648,ridgeP.y*.0057);
     float splinter=texture2D(stone,coord).b-.5;
@@ -133,66 +123,25 @@ function ridge(radius,relief,seed,layer){
     float frost=smoothstep(.695,.777,rime.a+splinter*.29+stoneNoise.y*.184+cracks*.44);
     diffuseColor.rgb=mix(diffuseColor.rgb,rime.rgb,frost);
     diffuseColor.rgb*=1.+contrast*smoothstep(-.7,41.,ridgeP.y)*(1.-.59*frost);
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.44,.552,.627),.32-.146*smoothstep(19.,105.,ridgeP.y));
-  `)
+    vec2 wall=vec2(atan(ridgeP.z,ridgeP.x)*700.,ridgeP.y);
+    vec2 wallA=wall/173.+stoneNoise.xy*.05,wallB=wall.yx/vec2(61.,-61.);
+    vec3 slab=texture2D(rock,wallA).rgb*texture2D(rock,wallB).rgb/vec3(.333,.302,.262);
+    vec2 relief=(texture2D(rockN,wallA).rg-.5)*2.4+(texture2D(rockN,wallB).gr-.5)*vec2(-1.3,1.3);
+    vec2 side=normalize(vec2(-ridgeP.z,ridgeP.x)),inward=-normalize(ridgeP.xz);
+    vec3 facing=normalize(vec3(side.x*relief.x+inward.x*.9,relief.y+.45,side.y*relief.x+inward.y*.9));
+    vec3 level=normalize(vec3(inward.x*.9,.45,inward.y*.9));
+    float relit=dot(facing,SUN)-dot(level,SUN);
+    diffuseColor.rgb*=mix(mix(vec3(1.),slab,.95)*vec3(.70,.74,.80),vec3(1.02),frost);
+    diffuseColor.rgb*=max(.25,1.+relit*mix(2.1,.95,frost));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.66,.745,.81),DEPTH-.16*smoothstep(19.,120.,ridgeP.y));
+  `.replaceAll('SUN',sunGLSL).replace('DEPTH',['.40','.33','.28'][layer]))
  };
- let obj=mesh(world,g,m,0,0,0,false);obj.layers.enable(1);obj.renderOrder=-25;return obj
+ let obj=mesh(world,g,m,0,0,0,false);obj.layers.enable(1);obj.renderOrder=14-layer;return obj
 }
 const ranges=[ridge(818,.204,93,0),ridge(752,.151,32,1),ridge(674,.107,48,2)];
-// Tileable relief for a 4 m patch of gravel. RG encodes gradients, B and A carry albedo and soil type.
-function talus(){
- const n=1024,r=rand(139741);
- const level=new Float32Array(n*n),albedo=new Float32Array(n*n),wear=new Float32Array(n*n);
- const data=new Uint8ClampedArray(n*n*4);
- for(let i=0;i<level.length;i++)level[i]=(r()-.5)*.187;
- function piece(x,y,a,b,phi,z,crust,pigment,wood=0){
-  let extent=Math.ceil(a*1.46+1),sn=sin(phi),cs=cos(phi),irregular=(r()-.5)*.395;
-  const dx=wood ? .2 : 1;
-  const qx=floor(x)-extent,qy=floor(y)-extent;
-  for(let j=qy;j<=qy+2*extent;j++)for(let i=qx;i<=qx+2*extent;i++){
-   const u=((i-x)*cs+(j-y)*sn)/a;
-   if(abs(u)>1.42)continue;
-   let v=((j-y)*cs-(i-x)*sn)/b+irregular*u*u;
-   const l=(u*u+v*v)*dx+(1-dx)*max(u*u,v*v);
-   if(l>1.93)continue;
-   const id=(i&1023)+((j&1023)<<10);
-   let h=z*(1-l);
-   if(h>0&&h>level[id]){
-    level[id]=z*Math.sqrt(1.-l)+r()*.079;
-    albedo[id]=pigment+.097*(r()-.5)-.069*l;
-    wear[id]=crust;
-   }else if(l>1.&&level[id]<.11){
-    albedo[id]-=.13*(1.93-l)*min(1,z*.73)
-   }
-  }
- }
- for(let i=0;i<63200;i++){
-  const size=.51+1.92*r()**3.1+4.46*r()**24;
-  const chroma=r();
-  piece(r()*n,r()*n,size,size*(.42+r()*.57),r()*TAU,size*(.35+.51*r()),.16+r()*.46,(chroma-.423)*.52)
- }
- for(let i=0;i<249;i++){
-  const x=r()*n,y=r()*n,angle=r()*TAU;
-  const a=3.75+r()**2*13.8,b=.47+r()*.78;
-  const dry=r();
-  piece(x,y,a,b,angle,b*1.2,.74+dry*.26,dry*.43-.27,1)
-  if(r()<.18){
-   piece(x+cos(angle)*a*1.21,y+sin(angle)*a*1.21,a*.49,b*.67,angle-.4,b*.7,.82,dry*.4-.24,1)
-  }
- }
- for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-  const k=(y<<10)+x,a=k*4;
-  const dx=level[(y<<10)+((x-1)&1023)]-level[(y<<10)+((x+1)&1023)];
-  const dy=level[((y-1)&1023)*n+x]-level[((y+1)&1023)*n+x];
-  data[a]=128+dx*52;data[a+1]=128+dy*52;
-  data[a+2]=128+albedo[k]*307;data[a+3]=wear[k]*255
- }
- return tile(new Uint8Array(data.buffer),n,4)
-}
-const chips=talus();
 const groundMat=new T.MeshLambertMaterial();
 groundMat.onBeforeCompile=s=>{
- Object.assign(s.uniforms,uniforms,{paper:{value:grain},pebbles:{value:chips},heading:{value:bearing}});
+ Object.assign(s.uniforms,uniforms,{paper:{value:grain},roadTex:{value:roadPhoto},roadBump:{value:roadNormal},sandTex:{value:sandPhoto},grassTex:{value:grassPhoto},heading:{value:bearing}});
  s.vertexShader=`attribute vec2 strip;
  attribute vec4 parentSurface;
  varying float coverage;
@@ -209,7 +158,7 @@ groundMat.onBeforeCompile=s=>{
  field=transformed;coverage=mix(strip.x,parentSurface.y,blendLOD);
  `);
  s.fragmentShader=`
- uniform sampler2D paper,occlusion,pebbles;
+ uniform sampler2D paper,occlusion,roadTex,roadBump,sandTex,grassTex;
  uniform vec2 mapOrigin,heading;
  uniform vec3 uFocus;
  varying float coverage;
@@ -239,13 +188,20 @@ groundMat.onBeforeCompile=s=>{
  // Sun-bleached meadows, cool dry streambeds and narrow agricultural striations.
  float marks=dot(vec4(wide.g,wide.b,loam.g,loam.b),vec4(.285,.252,.282,.181));
  float greenness=smoothstep(.31,.697,marks);
- vec3 grass=mix(vec3(.179,.349,.193),vec3(.695,.757,.346),greenness);
- grass=mix(grass,vec3(.714,.682,.33),smoothstep(.558,.755,wide.g*.46+wide.a*.3+loam.b*.24)*.84);
- grass=mix(grass,vec3(.123,.322,.253),.381*shade);
+ vec3 grass=mix(vec3(.215,.335,.115),vec3(.50,.585,.235),greenness);
+ grass=mix(grass,vec3(.645,.605,.315),smoothstep(.558,.755,wide.g*.46+wide.a*.3+loam.b*.24)*.84);
+ grass=mix(grass,vec3(.135,.255,.105),.34*shade);
  grass*=1.+(sand.b-.5)*.211+(grit.r-.5)*.151+(loam.r-.5)*.112;
  grass*=.986+.078*(ridges-.5)*smoothstep(13.,62.,dist);
  float grainy=loam.r*.39+loam.a*.32+wide.r*.29-.5;
  grass*=1.+.456*grainy+.216*(sand.g-.5);
+ // Photographed turf: fine blades up close, broader clumps further away.
+ vec3 turf=texture2D(grassTex,uv*.37).rgb/vec3(.592,.515,.35);
+ vec3 clumps=texture2D(grassTex,mat2(.8,.6,-.6,.8)*uv*.061).rgb/vec3(.592,.515,.35);
+ vec3 knolls=texture2D(grassTex,mat2(.6,-.8,.8,.6)*uv*.0113).rgb/vec3(.592,.515,.35);
+ vec3 photoTurf=mix(turf,clumps,.28+.5*smoothstep(7.,38.,dist));
+ photoTurf=mix(photoTurf,clumps*knolls,smoothstep(40.,130.,dist));
+ grass*=clamp(mix(vec3(dot(photoTurf,vec3(.3,.5,.2))),photoTurf,.55),.32,1.85);
  float heads=smoothstep(.279,.561,coverage+wide.a*.147-.074)*smoothstep(23.,65.,dist);
  float flower=smoothstep(.38,.74,loam.b*.65+loam.r*.35);
  grass=mix(grass,vec3(.94,.681,.135),heads*(flower*.78+.08));
@@ -261,35 +217,31 @@ groundMat.onBeforeCompile=s=>{
  float rain=smoothstep(.367,.615,wide.b*.47+loam.g*.32+sand.g*.21);
  float grassSeam=(1.-smoothstep(.019,.473,axis+.24*(sand.b-.5)))*rain;
  float wear=dot(vec4(wide.a,loam.g,sand.g,sand.a),vec4(.19,.29,.298,.222));
- vec3 clay=mix(vec3(.556,.378,.239),vec3(.954,.814,.599),smoothstep(.207,.812,wear));
- clay+=vec3(.091,.092,.093)*polished;
+ // Photographed trail: loose stones, with packed earth where the wheels run.
+ vec2 roadUV=uv*.47+(loam.gb-.5)*.035;
+ vec3 stones=texture2D(roadTex,roadUV).rgb,packed=texture2D(sandTex,uv*.39).rgb;
+ float trodden=clamp(.05+.50*polished+.55*(smoothstep(.40,.64,loam.g*.6+sand.b*.4)-.35),0.,.9);
+ vec3 clay=mix((stones+(stones-.5)*.22)*vec3(1.16,1.08,.98),packed*vec3(1.17,1.17,1.18),trodden);
+ clay*=mix(.84,1.16,smoothstep(.25,.75,wear));
+ clay+=vec3(.045,.043,.04)*polished;
  clay-=.091*(1.-smoothstep(.06,.162,nearestRut))*(.4+.68*rain);
  clay-=.17*smoothstep(1.295,2.186,lateralDist);
  clay=mix(clay,grass,grassSeam*.43);
- clay+=.114*(sand.b-.5)+.093*(grit.a-.5)+.126*(grit.r-.5);
+ clay+=.05*(sand.b-.5);
  float rutA=abs(axis-.78+(sand.a-.53)*.035);
  float rutB=abs(axis-1.064+(sand.a-.49)*.043);
  float ruts=(1.-smoothstep(.003,.043,rutA))+.86*(1.-smoothstep(.005,.048,rutB));
  float tread=abs(fract(s0*8.7+.7*loam.b+abs(axis-.925)*4.07)-.5);
  float atten=1.-smoothstep(.023,.076,fwidth(pathDist));
- clay-=(ruts*.148+.129*(1.-smoothstep(.066,.19,tread))*(1.-smoothstep(.063,.121,nearestRut)))*(.38+.62*rain)*atten*smoothstep(.15,.591,sand.g*.26+loam.b*.37+wide.a*.37);
+ clay-=(ruts*.055+.062*(1.-smoothstep(.066,.19,tread))*(1.-smoothstep(.063,.121,nearestRut)))*(.38+.62*rain)*atten*smoothstep(.15,.591,sand.g*.26+loam.b*.37+wide.a*.37);
  clay*=1.-.151*shade;
- vec4 flint=texture2D(pebbles,uv*.248+loam.gb*.026);
- vec4 scree=texture2D(pebbles,mat2(.655,.756,-.756,.655)*uv*.1295+wide.ga*.1);
- float blend=smoothstep(.359,.68,sand.g*.411+loam.a*.3+loam.b*.289);
- float gritAmount=(1.-smoothstep(18.,59.,dist))*(1.-.42*polished);
- vec4 aggregate=mix(flint,scree,blend*.78);
- float sticks=smoothstep(.57,.765,aggregate.a);
- float stone=smoothstep(.09,.357,aggregate.a);
- clay=mix(clay,vec3(.666,.574,.46),stone*gritAmount*.67);
- clay=mix(clay,vec3(.628,.418,.198),sticks*gritAmount*.771);
- clay+=gritAmount*(aggregate.b-.505)*1.11;
+ float gritAmount=1.-smoothstep(16.,52.,dist);
  float verge=1.-smoothstep(.06,.43,abs(lateralDist-1.867));
  float duff=smoothstep(.38,.521,grit.g*.51+grit.a*.31+sand.r*.18);
  vec3 col=mix(grass,clay,clamp(edge+(duff-.51)*verge*.82,0.,1.));
  vec2 delta=abs(uv-mapOrigin);
  float ao=mix(texture2D(occlusion,(uv-mapOrigin)/440.+.5).r,1.,smoothstep(205.,220.,max(delta.x,delta.y)));
- col*=mix(vec3(.51,.61,.81),vec3(1.),ao);
+ col*=mix(vec3(.46,.53,.64),vec3(1.),ao);
  // Soft undercarriage and separate tight contact shadows below the tire patches.
  vec2 dp=field.xz-uFocus.xz;
  float longitudinal=dot(dp,heading);
@@ -301,13 +253,13 @@ groundMat.onBeforeCompile=s=>{
  diffuseColor.rgb=pow(max(col,vec3(.014)),vec3(2.2));
  `).replace('#include <normal_fragment_maps>',`
  #include <normal_fragment_maps>
- vec2 stony=(flint.rg-.50196)*(1.-blend*.78)+(mat2(.655,-.756,.756,.655)*(scree.rg-.50196))*blend*.78;
- vec2 ripples=(sand.ba-.5)*.127+(grit.gb-.5)*.196;
- vec2 micro=gritAmount*(stony*1.39+ripples)*(.18+.82*edge);
+ vec2 stony=(texture2D(roadBump,roadUV).rg-.5)*vec2(1.,-1.)*(1.-.62*trodden);
+ vec2 turfTilt=(sand.ba-.5)*.3+(grit.gb-.5)*.34;
+ vec2 micro=gritAmount*mix(turfTilt,stony*1.9,edge);
  normal=normalize(normal+mat3(viewMatrix)*vec3(micro.x,0.,micro.y));
  `).replace('#include <lights_fragment_begin>',T.ShaderChunk.lights_fragment_begin.replace('directionalLightShadow.shadowIntensity,','directionalLightShadow.shadowIntensity*(1.-smoothstep(22.,29.,length(dp))),')).replace('#include <fog_fragment>',`
  float fd=length(vViewPosition);
- vec3 hm=mix(vec3(.426,.637,.716),vec3(.639,.76,.813),smoothstep(153.,488.,fd));
+ vec3 hm=mix(vec3(.545,.655,.725),vec3(.735,.795,.835),smoothstep(153.,488.,fd));
  float mist=1.-exp(-pow(max(0.,fd-5.)*.00321,1.66));
  gl_FragColor.rgb=mix(gl_FragColor.rgb,hm,mix(mist,1.,smoothstep(454.,540.,fd)));
  `)
@@ -386,7 +338,8 @@ class GroundRing{
    this.geom.setAttribute(name,new T.InterleavedBufferAttribute(this.buffer,n,offset));
   this.geom.setIndex(solid);
   const ground=mesh(world,this.geom,groundMat,0,0,0,false);
-  ground.layers.enable(1);ground.name='Valley '+step+'m';ground.frustumCulled=false;ground.receiveShadow=true
+  ground.layers.enable(1);ground.name='Valley '+step+'m';if(step<1)ground.renderOrder=5; // the near ground goes after the plants that cover it
+  ground.frustumCulled=false;ground.receiveShadow=true
  }
  center(x,s){
   const step=this.step,ox=Math.round(x/(2*step))*2-half,os=Math.round(s/(2*step))*2-half;
@@ -430,7 +383,7 @@ class GroundRing{
 const levels=[];
 for(let spacing=8;spacing>=.25;spacing*=.5)levels.push(new GroundRing(spacing,levels.at(-1)));
 // Lock the shadow projection to texel centers in light space.
-const lightOffset=new T.Vector3(-32.28,25.08,-40),lightZ=lightOffset.clone().normalize();
+const lightOffset=new T.Vector3(-32.28,36,-40),lightZ=lightOffset.clone().normalize();
 const lightU=new T.Vector3(0,1,0).cross(lightZ).normalize(),lightV=lightZ.clone().cross(lightU);
 const bearing=new T.Vector2(0,-1);
 let chipsX=Infinity,chipsS=Infinity;
@@ -448,5 +401,5 @@ function land(x,y,s,yaw){
  sun.position.copy(center).add(lightOffset)
 }
 
- return {land,sun,clouds}
+ return {land,sun}
 });

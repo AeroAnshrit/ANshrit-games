@@ -2,8 +2,8 @@
 Sunwind.part('__citadel',()=>{
 'use strict';
 const flags=[[0, 32.08044, -5.27, 1.84], [-5.51, 42.25708, 3.92, 3.67], [5.36, 35.48984, -5.7, 2.51], [-10.18, 27.704220000000003, -5.31, 1.67], [10.06, 22.191100000000002, 1.51, 1.35], [17.5, 25.650119999999998, -6.6, 1.82], [3.749, 20.86112, 9.227, 1.82]];
-const {T,V,world,group,mesh,Batch,rand,pick,tint,TAU,PI,sin,cos,floor,max,abs,clock,focus,smooth}=__core;
-const {prop,geometry,atelier}=__assets;
+const {camera,T,V,world,group,mesh,Batch,rand,pick,tint,TAU,PI,sin,cos,floor,max,abs,clock,focus,smooth}=__core;
+const {prop,geometry,atelier,thrift}=__assets;
 const town=group(),falls=[],R=rand(314159),rnd=(a,b)=>a+R()*(b-a);
 const azure=atelier('island');
 azure.fog=false;
@@ -44,7 +44,8 @@ const fabric=town.children.filter(o=>o.userData.r);town.scale.y=.915;
 const islands=Array.from({length:9},(_,i)=>{
  const island=i?town.clone(true):town;
  if(i)world.add(island);
- island.traverse(o=>o.layers.enable(1));
+ const heart=new T.Vector3(),far=view=>view!==camera||island.getWorldPosition(heart).distanceTo(view.position)>190;
+ island.traverse(o=>{o.layers.enable(1);if(o.name==='Highland'||o.name==='Citadel')thrift(o,o.name,far)});
  const banners=island.children.filter(o=>o.userData.r),birds=island.children.at(-1);
  return {island,banners,birds}
 });
