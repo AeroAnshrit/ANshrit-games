@@ -3,7 +3,7 @@ Sunwind.part('__valley',()=>{
 'use strict';
 const {T,cos,sin,floor,sat,max,abs,sqrt,world,camera,mesh,canvas,rand,hash,Batch,shore,pylonX,elevation,path,yard,road,uniforms,air,atmosphere,sceneryTexture,gust,shade}=__core;
 const {geometry,atelier,lod,thrift}=__assets;
-const {forest}=__plates;
+const woods=__woods,leafMat=woods.cardMat;
 
 // The entire 1.04 km view diameter is resident before the first draw. Incoming
 // rings are assembled behind it. No old props are removed during construction.
@@ -39,7 +39,7 @@ function coverage(material,tree=false){
  };
  return material
 }
-const buildings=coverage(atelier()),treeMat=coverage(atelier('trees'),true);
+const buildings=coverage(atelier());
 // One canonical set of wires. Each span is sheared to the two actual pylons.
 function catenary(){
  const batch=new Batch();
@@ -60,13 +60,12 @@ function batchFor(key,size,remote=false){
  let b=draws.get(id);
  if(!b||b.instanceMatrix.count<size){
   if(b){world.remove(b);b.dispose()}
-  const tree=key==='Oak'||key==='Poplar';
   let shape=key==='Wires'?spans.geometry:geometry(key);
-  if(remote==='low'||remote&&tree){
+  if(remote==='low'){
    const slim=new T.BufferGeometry();slim.attributes=shape.attributes;slim.index=lod(key);slim.boundingSphere=shape.boundingSphere;slim.name=shape.name;shape=slim
   }
-  b=new T.InstancedMesh(shape,tree?treeMat:key==='Wires'?cables:buildings,Math.max(8,2**Math.ceil(Math.log2(size))));
-  if(!tree&&(!remote||key==="Pylon"||key==="Wires"))b.layers.enable(1);b.name=id;b.instanceMatrix.setUsage(T.DynamicDrawUsage);b.count=0;
+  b=new T.InstancedMesh(shape,key==='Wires'?cables:buildings,Math.max(8,2**Math.ceil(Math.log2(size))));
+  if((!remote||key==="Pylon"||key==="Wires"))b.layers.enable(1);b.name=id;b.instanceMatrix.setUsage(T.DynamicDrawUsage);b.count=0;
   b.castShadow=!remote;b.receiveShadow=!remote;b.frustumCulled=false;if(!remote&&lod(key))thrift(b,key);world.add(b);
   draws.set(id,b)
  }
@@ -101,19 +100,20 @@ function display(x,s,t){
    }else m.setMatrixAt(m.count++,item.transform)
   }
  }
+ woods.begin();
  for(const tile of live.groves){
   if((tile.x-x)**2+(tile.s-s)**2>154**2)continue;
   for(const data of tile.trees){
-   const [X,Y,Z,k,slot]=data,d=(x-X)**2+(s+Z)**2;
+   const [X,Y,Z,k,slot,ta,tb]=data,d=(x-X)**2+(s+Z)**2;
    if(d>46**2)continue;
    sphere.center.set(X,Y+4.9*k,Z);sphere.radius=k*7.8;
    const near=d<=(shadowRadius+sphere.radius)**2;
    if(!near&&!front.intersectsSphere(sphere))continue;
-   const m=draws.get((slot>1?'Poplar':'Oak')+(near?'':' far'));
-   dummy.position.set(X,Y,Z);dummy.rotation.set(0,-1.18*(slot%2)+sin(X)*.34,0);
-   dummy.scale.setScalar(k);dummy.updateMatrix();m.setMatrixAt(m.count++,dummy.matrix)
+   dummy.position.set(X,Y,Z);dummy.rotation.set(0,sin(X)*.5,0);
+   dummy.scale.setScalar(k);dummy.updateMatrix();woods.add(slot,dummy.matrix,ta,tb)
   }
  }
+ woods.finish();
  for(const m of draws.values()){
   m.visible=m.count>0;
   if(m.visible){m.instanceMatrix.clearUpdateRanges();m.instanceMatrix.addUpdateRange(0,16*m.count);m.instanceMatrix.needsUpdate=true}
@@ -132,40 +132,6 @@ function stain(x,s,w,d,alpha){
  let g=ao.createRadialGradient(0,0,.06,0,0,1);g.addColorStop(0,'rgba(0,0,0,'+alpha+')');g.addColorStop(.55,'rgba(0,0,0,'+alpha*.68+')');g.addColorStop(1,'#0000');
  ao.fillStyle=g;ao.fillRect(-1,-1,2,2);ao.restore()
 }
-const leaves=sceneryTexture(forest,true);
-const leafMat=new T.ShaderMaterial({
- uniforms:{...uniforms,tex:{value:leaves}},side:T.DoubleSide,
- vertexShader:`
- ${gust}
- ${shade}
- attribute vec4 cluster;attribute vec3 tone;
- varying vec3 pigment;varying vec2 coord;varying float range,proximity;
- void main(){
- vec3 p=cluster.xyz;
- proximity=length(p.xz-uFocus.xz);
- if(proximity<35.||proximity>520.){gl_Position=vec4(0.,-10.,0.,1.);return;}
- range=length(cameraPosition-p);
- coord=vec2((uv.x*.998+.001+tone.x)/4.,uv.y);
- vec3 right=normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]));
- float light=1.02-.19*cloudShade(p.xz,uTime);
- p+=cluster.w*(right*position.x*11.78+vec3(0.,position.y*11.78+5.12,0.));
- p.x+=.232*gust(p.xz)*uv.y*uv.y;
- pigment=vec3(1.04*tone.y,1.02*tone.z,.72*tone.z)*light;
- gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
- }`,
- fragmentShader:`
- ${air}
- ${fadeGLSL}
- uniform sampler2D tex;varying vec2 coord;varying vec3 pigment;varying float proximity;
- void main(){
- vec4 t=texture2D(tex,coord);
- float cover=sampleCover();
- if(t.a<.41||cover<treeDetail(proximity)||cover>=horizonCover(proximity))discard;
- vec3 c=(t.rgb/t.a)*pigment*(.81+.43*coord.y);
- c+=vec3(.213,.161,.047)*pow(coord.y,3.);
- gl_FragColor=vec4(haze(c,range)*(1.-.082*smoothstep(217.,407.,range)),1.);
- }`
-});
 const leafPlane=new T.PlaneGeometry(1,1,3,4);
 function canopy(tile){
  const trees=tile.trees,g=new T.InstancedBufferGeometry(),data=new Float32Array(trees.length*4),tone=new Float32Array(trees.length*3);
@@ -308,11 +274,6 @@ function* buildValley(x,s){
  index=0;
  for(const grove of stage.groves){
   canopy(grove);if(++index%20===0)yield
- }
- // Bound upload sizes for the two close tree meshes; the actual count is
- // selected from visible or shadow-casting trees before every camera draw.
- for(const species of ['Oak','Poplar']){
-  batchFor(species,256);batchFor(species,256,true)
  }
  stage.tiles.clear();stage.lots.clear();
  retire(live);live=stage;world.add(live.layer);

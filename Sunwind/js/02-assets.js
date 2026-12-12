@@ -170,5 +170,5 @@ function prop(parent,name,x=0,y=0,z=0,m=enamel,shadows=true){
  const o=mesh(parent,geometry(name),m,x,y,z,shadows);o.name=name;return o
 }
 
- return {geometry,prop,atelier,enamel,lod,thrift}
+ return {geometry,prop,atelier,enamel,lod,thrift,unzip}
 });
